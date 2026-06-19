@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--bse", action="store_true")
     ap.add_argument("--both", action="store_true")
     ap.add_argument("--max", type=int, default=150)
+    ap.add_argument("--all", action="store_true", help="scan every matching stock (no cap)")
     ap.add_argument("--scan", type=int, default=1)
     ap.add_argument("--weekly", action="store_true", help="use weekly candles instead of daily")
     ap.add_argument("--workers", type=int, default=8)
@@ -49,13 +50,16 @@ def main():
     frames = []
     if a.both or not a.bse: frames.append(load_nse())
     if a.both or a.bse:     frames.append(load_bse())
-    uni = pd.concat(frames, ignore_index=True).drop_duplicates("yahoo").head(a.max)
+    uni = pd.concat(frames, ignore_index=True).drop_duplicates("yahoo")
+    if not a.all:
+        uni = uni.head(a.max)
     rows = uni.to_dict("records")
 
     interval = "1wk" if a.weekly else "1d"
     rng = "5y" if a.weekly else "1y"
     tf = "Weekly" if a.weekly else "Daily"
     fetch_fn = lambda y: sc.fetch_ohlcv(y, rng=rng, interval=interval)
+    eff_workers, req_delay = (min(a.workers, 6), 0.15) if len(rows) > 500 else (a.workers, 0.0)
 
     done = {"n": 0}
     def prog(d, t, s):
@@ -63,7 +67,8 @@ def main():
         if d % 20 == 0 or d == t: print(f"  {d}/{t}", file=sys.stderr)
     print(f"Screening {len(rows)} symbols ({tf} candles)...", file=sys.stderr)
     results, scanned, failed = sc.run_screen(rows, fetch_fn=fetch_fn, scan_last_n=a.scan,
-                                             max_workers=a.workers, progress=prog)
+                                             max_workers=eff_workers, progress=prog,
+                                             request_delay=req_delay)
     html = sc.build_html(results, scanned, failed, a.scan, timeframe=tf)
     open("bullish_screener_report.html", "w").write(html)
     total = sum(len(v) for v in results.values())
