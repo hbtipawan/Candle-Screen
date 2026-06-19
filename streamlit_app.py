@@ -32,6 +32,8 @@ table.res th { background:#f4f7fb; color:#3a4654; text-transform:uppercase; font
   letter-spacing:.4px; text-align:left; padding:9px 11px; border-bottom:2px solid #d7dde5; }
 table.res td { padding:9px 11px; border-bottom:1px solid #e6ebf1; text-align:left; }
 table.res td.sym { font-weight:800; font-size:18px; }
+table.res td.sym a { color:#0d47a1; text-decoration:none; }
+table.res td.sym a:hover { text-decoration:underline; }
 table.res td.sym .ex { font-size:11px; color:#3a4654; margin-left:5px; border:1px solid #d7dde5;
   border-radius:5px; padding:1px 5px; }
 table.res td.nm { color:#3a4654; font-size:14px; }
@@ -109,7 +111,8 @@ def table_html(rows, unit="d"):
         badge = "<span class='vok'>&#10003; vol</span>" if r["vol_confirmed"] else "<span class='vno'>&mdash;</span>"
         ago = "today" if r["bars_ago"] == 0 else f"{r['bars_ago']}{unit} ago"
         vr = f"{r['vol_ratio']}x" if r["vol_ratio"] is not None else "&mdash;"
-        trs += (f"<tr><td class='sym'>{r['symbol']}<span class='ex'>{r['exch']}</span></td>"
+        trs += (f"<tr><td class='sym'><a href='{sc.tv_url(r['exch'], r['symbol'])}' "
+                f"target='_blank' rel='noopener'>{r['symbol']}</a><span class='ex'>{r['exch']}</span></td>"
                 f"<td>{r['close']}</td><td>{r['date']}<br><span class='ago'>{ago}</span></td>"
                 f"<td>{vr} {badge}</td><td>{r['stop']}</td><td>{r['risk']}%</td>"
                 f"<td>{r['target']}</td><td class='nm'>{r['name']}</td>"
@@ -151,20 +154,28 @@ if chosen:
     uni = uni[uni["sector"].isin(chosen)]
 
 st.sidebar.markdown(f"**{len(uni)}** stocks match your filter.")
-max_n   = st.sidebar.slider("Max stocks to scan", 20, 1000, 150, step=10,
-            help="Yahoo rate-limits large batches on cloud IPs. Start small; raise gradually.")
-shuffle = st.sidebar.checkbox("Random sample (vs first N alphabetically)", value=False)
+total_uni = len(uni)
+scan_all = st.sidebar.checkbox("Scan ALL matching stocks (no limit)", value=False,
+            help="Scans every matching stock in one pass. Slower (a few minutes for the full list) "
+                 "and more likely to hit Yahoo rate limits, so concurrency is reduced and requests "
+                 "are throttled automatically. Results cache per day, so re-runs are fast.")
+if scan_all:
+    max_n = total_uni
+    shuffle = False
+else:
+    slider_max = min(max(total_uni, 50), 2000)
+    max_n = st.sidebar.slider("Max stocks to scan", 20, slider_max, min(150, slider_max), step=10,
+                help="Yahoo rate-limits large batches on cloud IPs.")
+    shuffle = st.sidebar.checkbox("Random sample (vs first N alphabetically)", value=False)
 scan_n  = st.sidebar.slider("Scan signals from last N bars", 1, 3, 1,
             help="1 = only the freshest completed bar.")
 vol_only = st.sidebar.checkbox("Show volume-confirmed signals only", value=False)
 workers = st.sidebar.slider("Fetch threads", 2, 16, 8,
-            help="Higher = faster but more likely to hit Yahoo rate limits.")
+            help="Auto-reduced for very large scans to avoid rate limits.")
 run = st.sidebar.button("Run screen", type="primary", use_container_width=True)
 
-if len(uni) > max_n:
+if not scan_all and total_uni > max_n:
     uni = uni.sample(max_n, random_state=None) if shuffle else uni.head(max_n)
-if max_n > 400:
-    st.sidebar.warning("Scanning >400 stocks may be slow or rate-limited on Streamlit Cloud.")
 
 # =================================== MAIN ===========================================
 st.title("Bullish Reversal Screener")
@@ -178,12 +189,20 @@ if run:
     interval = "1wk" if timeframe == "Weekly" else "1d"
     rng = "5y" if timeframe == "Weekly" else "1y"   # weekly needs more history for indicators
     fetch_fn = make_fetch_fn(daystamp, interval, rng)
+    n_scan = len(rows)
+    if n_scan > 500:   # large scans: throttle to avoid Yahoo rate limits, but scan all
+        eff_workers, req_delay = min(workers, 6), 0.15
+        st.info(f"Scanning all {n_scan} stocks with throttling — this can take a few minutes. "
+                "Results cache for the day, so the next run is instant.")
+    else:
+        eff_workers, req_delay = workers, 0.0
     bar = st.progress(0.0, text="Starting...")
     def prog(done, total, sym):
         bar.progress(done / total, text=f"Fetched {done}/{total}  ({sym})")
-    with st.spinner(f"Screening {timeframe.lower()} candles..."):
+    with st.spinner(f"Screening {n_scan} stocks ({timeframe.lower()} candles)..."):
         results, scanned, failed = sc.run_screen(
-            rows, fetch_fn=fetch_fn, scan_last_n=scan_n, max_workers=workers, progress=prog)
+            rows, fetch_fn=fetch_fn, scan_last_n=scan_n, max_workers=eff_workers,
+            progress=prog, request_delay=req_delay)
     bar.empty()
     st.session_state["res"] = dict(results=results, scanned=scanned, failed=failed,
                                    scan_n=scan_n, timeframe=timeframe,

@@ -12,9 +12,14 @@
  after a prior DOWNTREND (and, for single-candle signals, near a recent LOW).
 ============================================================================
 """
-import sys, json, math, time, urllib.request
+import sys, json, math, time, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np, pandas as pd
+
+def tv_url(exch, symbol):
+    """TradingView chart URL, e.g. NSE:KANSAINER / BSE:3BFILMS."""
+    ex = (exch or "NSE").upper()
+    return f"https://www.tradingview.com/chart/?symbol={ex}:{urllib.parse.quote(str(symbol))}"
 
 # ----------------------------------------------------------------- config ----
 RANGE     = "1y"     # history per symbol (~250 daily bars)
@@ -126,7 +131,7 @@ def d_piercing(A,i):
 
 def d_tweezer_bottom(A,i):
     if i<MIN_BARS+1: return None
-    tol=max(0.10*A['atr'][i], 0.0015*A['c'][i])
+    tol = 0.0025*A['c'][i]          # lows must match within ~0.25% of price (tight)
     if abs(A['l'][i-1]-A['l'][i]) > tol: return None
     if not A['bull'][i]: return None
     if not near_low(A,i) or not downtrend(A,i-2): return None
@@ -206,6 +211,7 @@ def d_selling_climax(A,i):
     if not (ok(A['rng_sma'][i]) and A['rng'][i] >= 1.5*A['rng_sma'][i]): return None
     if not (ok(A['vol_sma'][i]) and A['vol_sma'][i]>0 and A['v'][i] >= 2.0*A['vol_sma'][i]): return None
     if not (A['bear'][i] or (A['rng'][i]>0 and A['dnsh'][i] >= 0.40*A['rng'][i])): return None
+    if A['rng'][i]>0 and A['upsh'][i] > 0.35*A['rng'][i]: return None   # reject upthrust (upper-wick dominated)
     if not near_low(A,i) or not downtrend(A,i-1): return None
     return dict(stop=A['l'][i], note=f"Wide bar on {A['v'][i]/A['vol_sma'][i]:.1f}x volume - capitulation.")
 
@@ -295,13 +301,15 @@ def analyze_df(df, row, scan_last_n=1):
                 break
     return out
 
-def run_screen(rows, fetch_fn=None, scan_last_n=1, max_workers=8, progress=None):
+def run_screen(rows, fetch_fn=None, scan_last_n=1, max_workers=8, progress=None, request_delay=0.0):
     """rows: list of dicts {symbol,name,exch,sector,yahoo}. fetch_fn(yahoo)->df|None.
-    progress: optional callable(done,total,label). Returns (results,scanned,failed)."""
+    progress: optional callable(done,total,label). request_delay: per-request throttle (s).
+    Returns (results,scanned,failed)."""
     fetch_fn = fetch_fn or fetch_ohlcv
     results={name:[] for name in PATTERN_NAMES}
     scanned=0; failed=[]; total=len(rows); done=0
     def work(row):
+        if request_delay: time.sleep(request_delay)
         return row, fetch_fn(row["yahoo"])
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futs=[ex.submit(work,r) for r in rows]
@@ -338,7 +346,8 @@ def build_html(results, scanned, failed, scan_last_n=1, title="Bullish Reversal 
                 badge=('<span class="vok">check vol</span>' if r['vol_confirmed'] else '<span class="vno">-</span>')
                 ago="today" if r['bars_ago']==0 else f"{r['bars_ago']}{unit} ago"
                 vr=f"{r['vol_ratio']}x" if r['vol_ratio'] is not None else "-"
-                trs+=(f"<tr><td class='sym'>{r['symbol']}<span class='ex'>{r['exch']}</span></td>"
+                trs+=(f"<tr><td class='sym'><a href='{tv_url(r['exch'],r['symbol'])}' "
+                      f"target='_blank' rel='noopener'>{r['symbol']}</a><span class='ex'>{r['exch']}</span></td>"
                       f"<td>{r['close']}</td><td>{r['date']}<span class='ago'>{ago}</span></td>"
                       f"<td>{vr} {badge}</td><td>{r['stop']}</td><td>{r['risk']}%</td>"
                       f"<td>{r['target']}</td><td class='note'>{r['note']}</td></tr>")
@@ -375,7 +384,8 @@ border:1px solid var(--line);border-radius:12px;padding:9px 13px;font-family:inh
 table{{width:100%;border-collapse:collapse;font-size:17px}}
 th,td{{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}}
 th{{background:var(--panel);font-size:14px;text-transform:uppercase;letter-spacing:.4px;color:var(--mut)}}
-.sym{{font-weight:800;font-size:18px}}.ex{{font-size:12px;color:var(--mut);margin-left:6px}}
+.sym{{font-weight:800;font-size:18px}}.sym a{{color:#0d47a1;text-decoration:none}}
+.sym a:hover{{text-decoration:underline}}.ex{{font-size:12px;color:var(--mut);margin-left:6px}}
 .ago{{display:block;font-size:13px;color:var(--mut)}}.note{{color:var(--mut);font-size:15px}}
 .vok{{color:var(--green);font-weight:800}}.vno{{color:#aaa}}
 .empty{{padding:22px;background:var(--panel);border:1px dashed var(--line);border-radius:12px;color:var(--mut)}}
