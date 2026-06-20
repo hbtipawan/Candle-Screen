@@ -1,16 +1,23 @@
-# Bullish Reversal Screener (NSE / BSE)
+# Bullish Scanners (NSE / BSE)
 
-Long-only candlestick + volume reversal screener. Scans NSE/BSE stocks, detects
-16 bullish reversal categories, and shows results in tabs ordered by historical
-reversal frequency (highest first). Every signal must pass a **prior-downtrend
-location gate** — the thing that separates a real reversal read from noise.
+Two scanners in one Streamlit app:
+
+1. **Reversal patterns** — 16 bullish reversal candle/volume patterns detected at
+   *lows* (after a downtrend), tabs ordered by historical reversal frequency.
+2. **VCP breakout** — high-grade Minervini-style volatility-contraction bases near
+   the *highs*: tight, contracting, quiet bases that are **Coiling** (ready under the
+   pivot) or **Breaking out** (clearing the pivot today on a volume surge).
+
+Pick the scanner with the **Mode** toggle at the top of the sidebar. Both share the
+Exchange, Timeframe (Daily/Weekly), sector filter, and scan-all controls.
 
 ## Repo layout (put all of these in the GitHub repo root)
 
 ```
-streamlit_app.py              # the Streamlit UI
-screener_core.py              # the detection engine (single source of truth)
-bullish_reversal_screener.py  # optional command-line runner (no Streamlit needed)
+streamlit_app.py              # the Streamlit UI (both scanners)
+screener_core.py              # reversal-pattern engine
+vcp_core.py                   # VCP engine
+bullish_reversal_screener.py  # optional command-line reversal runner
 requirements.txt
 EQUITY_L_2.csv                # NSE list  (cols: companyId, Name, Sector, Industry)
 bse_stocks.csv                # BSE list  (cols: Scrip Code, Scrip ID, Scrip Name, Status, ...)
@@ -49,9 +56,26 @@ That's it — `requirements.txt` is picked up automatically.
   signals from the last few sessions.
 - **Volume-confirmed only**: show only signals whose signal-bar volume >=1.5x its
   20-day average.
-- **Run screen** -> results appear in win-probability-ordered tabs. Each **stock
-  symbol is a clickable link that opens its TradingView chart** in a new tab. There's
-  also a button to download a full standalone HTML report (symbols clickable there too).
+- **Run scan** -> results appear. Each **stock symbol is a clickable link that opens
+  its TradingView chart** in a new tab. There's also a button to download a full
+  standalone HTML report (symbols clickable there too).
+
+## VCP scanner settings
+
+- **Within % of 52-period high** (default 25%, Minervini standard) — only stocks near
+  their highs qualify.
+- **Max base tightness %** (default 5%) — the final contraction must be no wider.
+- **Min base length** — minimum bars in the tight base.
+- **Trend strictness** — *Strict* = textbook Stage 2 (price > 50 > 150 > 200 MA, 200-MA
+  rising); *Standard*/*Relaxed* loosen it for recovery setups.
+- **Minimum grade** (A/B/C) and **Status** (Coiling/Breakout) filters.
+
+The VCP scan also gates on **volatility contraction** (recent range narrower than
+earlier) and **volume dry-up** (base quieter than its 50-bar average), and grades each
+base A/B/C from tightness, contraction, dry-up, proximity to high, base length, and
+relative strength vs Nifty. It is intentionally strict — on any given day only a
+handful of stocks are in a genuine high-grade VCP. Stocks well below their 52-week high
+(recovery breakouts) are excluded by design.
 
 ## Notes on accuracy
 
